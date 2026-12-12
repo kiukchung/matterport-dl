@@ -18,6 +18,47 @@ It supports offline viewing of virtual tours and most tour features including:
 - Most other Matterport plugins
 - Partial AI defurnished model support (must call matterport-dl.py a second time with the ID for the defurnished model cannot just auto swap *yet*)
 
+# Quick start (archive any tour by URL)
+
+Point it at a live Matterport URL (or bare model id) and it archives the
+tour — base panorama tiles at the highest available resolution, scan
+coordinates/poses, GraphQL model data, dollhouse/floorplan assets, and the
+showcase runtime — so it can be viewed locally forever, even if the
+original goes offline:
+
+```bash
+python3 -m matterport_dl "https://my.matterport.com/show/?m=roWLLMMmPL8" --out ./downloads
+# equivalently:  matterport-dl archive <url-or-id> --out ./downloads
+#                python3 matterport-dl.py archive <url-or-id> --out ./downloads
+
+python3 -m matterport_dl serve roWLLMMmPL8 --out ./downloads   # http://127.0.0.1:8080
+python3 -m matterport_dl info  "https://my.matterport.com/show/?m=roWLLMMmPL8"
+python3 -m matterport_dl manifest ./downloads/roWLLMMmPL8      # rebuild manifest/viewer
+```
+
+Accepted inputs: `my.matterport.com/show/?m=<id>` URLs (extra query params
+fine), `matterport.com/discover/space/<id>`, China-host URLs, embed
+snippets, and bare ids (including 25-char defurnished ids). Downloads are
+resumable/idempotent: re-running skips files already on disk.
+
+Each archive additionally contains:
+
+- `archive-manifest.json` — model id/title/source URL, file inventory, and
+  every scan location found in the downloaded GraphQL data (sweep UUID,
+  position/rotation coordinates, resolutions, local tile files).
+- `archive-viewer.html` — a dependency-free static index of scans and
+  coordinates that works from `file://` with no network. The full tour
+  (walking, dollhouse, measuring) runs from the archived `index.html`
+  served by the bundled local server (`serve` above), as before.
+- A copy of the downloader (`matterport-dl.py`, `JSNetProxy.js`,
+  `matterport_dl/`) so the archive stays self-contained.
+
+Private/password-protected models still need an authenticated session,
+which is not supported yet (see TODO.md). If the first request fails while
+the model loads in your browser, Matterport/Cloudflare is likely blocking
+your network/IP (common on cloud VMs) — retry from a residential
+connection or use `--proxy`.
+
 # Todo / Up for Grabs
 While it is largely feature complete in its ability to preserve an entire digital twin there are a few things on the todo list. See [TODO.md](TODO.md) for details but in short:
 - Switch sweeps (tiles) downloading from v1 API to use the GetShowcaseSweeps graph request we already make

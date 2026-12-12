@@ -204,60 +204,6 @@ async def downloadSweeps(accessurl: str, sweeps: list[str]):
     await AsyncArrayDownload(toDownload)
 
 
-# these 3 downwload with json posts were old functions for old graphql queries we dont need/use ducrrently
-async def downloadFileWithJSONPostAndGetText(type, shouldExist, url, file, post_json_str, descriptor, always_download=False):
-    if not CLA.getCommandLineArg(CommandLineArg.TILDE):
-        file = file.replace("~", "_")
-
-    await downloadFileWithJSONPost(type, shouldExist, url, file, post_json_str, descriptor, always_download)
-    if not os.path.exists(file):
-        return ""
-    else:
-        async with aiofiles.open(file, "r", encoding="UTF-8") as f:
-            return await f.read()
-
-
-# does not use access keys currently not needed
-async def downloadFileWithJSONPost(type, shouldExist, url, file, post_json_str, descriptor, always_download=False):
-    global OUR_SESSION
-    if not CLA.getCommandLineArg(CommandLineArg.TILDE):
-        file = file.replace("~", "_")
-    if "/" in file:
-        makeDirs(os.path.dirname(file))
-
-    if not CLA.getCommandLineArg(CommandLineArg.DOWNLOAD) or (os.path.exists(file) and not always_download):  # skip already downloaded files except forced downloads
-        logUrlDownloadSkipped(type, file, url, descriptor)
-        return
-
-    reqId = logUrlDownloadStart(type, file, url, descriptor, shouldExist, key_type=AccessKeyType.PrimaryKey)
-    try:
-        resp: requests.Response = await OUR_SESSION.request(url=url, method="POST", headers={"Content-Type": "application/json"}, data=bytes(post_json_str, "utf-8"))
-        resp.raise_for_status()
-        # req.add_header('Content-Length', len(body_bytes))
-        async with aiofiles.open(file, "wb") as the_file:
-            await the_file.write(resp.content)
-        logUrlDownloadFinish(type, file, url, descriptor, shouldExist, reqId)
-    except Exception as ex:
-        logUrlDownloadFinish(type, file, url, descriptor, shouldExist, reqId, ex)
-        raise Exception(f"Request error for url: {url} ({type}) that would output to: {file} of: {ex}") from ex  # str(ex) only is really doing the message not the entire cert  but we want the general error msg
-
-
-async def GetTextOnlyRequest(type, shouldExist, url, post_data=None) -> str:
-    global PROGRESS
-    useTmpFileName = ""
-    async with aiofiles.tempfile.NamedTemporaryFile(delete_on_close=False) as tmpFile:  # type: ignore
-        useTmpFileName = cast(str, tmpFile.name)
-
-    result = await downloadFileAndGetText(type, shouldExist, url, useTmpFileName, post_data)
-    PROGRESS.Increment(ProgressType.Request, -1)
-    PROGRESS.Increment(ProgressType.Success, -1)
-    try:
-        os.remove(useTmpFileName)
-    except:
-        pass
-    return result
-
-
 async def downloadFileAndGetText(type, shouldExist, url, file, post_data=None, isBinary=False, always_download=False, key_type: AccessKeyType = AccessKeyType.PrimaryKey):
     if not CLA.getCommandLineArg(CommandLineArg.TILDE):
         file = file.replace("~", "_")
@@ -889,7 +835,12 @@ async def downloadCapture(pageid):
         if "certificate verify failed" in str(error) or "SSL certificate problem" in str(error):
             raise TypeError(f"Error: {str(error)}. Have you tried running the Install Certificates.command (or similar) file in the python folder to install the normal root certs? If you are using a proxy without that cert installed in the python certificate library you may need to use: --no-verify-ssl") from error
         else:
-            raise TypeError("First request error") from error
+            raise TypeError(
+                "First request error: could not fetch the model page. If the model loads in your "
+                "browser, this is usually Matterport/Cloudflare blocking this network/IP (common on "
+                "cloud VMs) -- try again from a residential connection or pass --proxy <host:port>. "
+                f"Underlying error: {error}"
+            ) from error
 
     KeyHandler.SaveKeysFromText("MainBasePage", base_page_text)
     staticbase = re.search(rf'<base href="(https://static.{BASE_MATTERPORT_DOMAIN}/.*?)">', base_page_text).group(1)  # type: ignore - may be None
@@ -975,6 +926,17 @@ async def downloadCapture(pageid):
 
     PROGRESS.ClearRelative()
     consoleLog(f"Done, {PROGRESS} GeneratedCrops: {generatedCrops}!")
+    try:
+        sys.path.insert(0, str(BASE_MATTERPORTDL_DIR))
+        from matterport_dl.manifest import write_manifest
+
+        pkg_src = BASE_MATTERPORTDL_DIR / "matterport_dl"
+        if pkg_src.is_dir() and not os.path.exists("matterport_dl"):
+            shutil.copytree(pkg_src, "matterport_dl")
+        manifest_path = write_manifest(pathlib.Path(THIS_MODEL_ROOT_DIR), model_id=pageid, title=CLA.getCommandLineArg(CommandLineArg.TITLE))
+        consoleLog(f"Wrote archive manifest {manifest_path} and archive-viewer.html (offline scan/coordinate index)")
+    except Exception:
+        logging.exception("Failed to write archive manifest (archive itself is unaffected)")
 
 
 def GenerateMeshImageCrops():
@@ -1261,12 +1223,21 @@ async def initiateDownload(url):
 
 
 def getPageId(url):
+    """Accept any Matterport URL variant or a bare model id (see matterport_dl.urls)."""
     global MODEL_IS_DEFURNISHED
-    id = url.split("m=")[-1].split("&")[0]
-    MODEL_IS_DEFURNISHED = len(id) == 25
-    if not id.isalnum() or ((len(id) < 5 or len(id) > 15) and not MODEL_IS_DEFURNISHED):  # 25 can be used for defurnished models
-        raise Exception(f"Likely invalid model id extracted: {id} from your input of: {url} you should pass the ID itself (ie EGxFGTFyC9N) or the url: form like: https://my.matterport.com/show/?m=EGxFGTFyC9N")
-    return id
+    try:
+        sys.path.insert(0, str(BASE_MATTERPORTDL_DIR))
+        from matterport_dl.urls import parse_model_ref
+
+        ref = parse_model_ref(url)
+        MODEL_IS_DEFURNISHED = ref.is_defurnished
+        return ref.model_id
+    except ImportError:
+        id = url.split("m=")[-1].split("&")[0]
+        MODEL_IS_DEFURNISHED = len(id) == 25
+        if not id.isalnum() or ((len(id) < 5 or len(id) > 15) and not MODEL_IS_DEFURNISHED):
+            raise Exception(f"Likely invalid model id extracted: {id} from your input of: {url} you should pass the ID itself (ie EGxFGTFyC9N) or the url: form like: https://my.matterport.com/show/?m=EGxFGTFyC9N")
+        return id
 
 
 class OurSimpleHTTPRequestHandler(SimpleHTTPRequestHandler):
@@ -1737,7 +1708,39 @@ class CLA:
 DEFAULTS_JSON_FILE = "defaults.json"
 
 
+def _normalize_argv():
+    """Translate clean CLI forms to the legacy positional form.
+
+    archive|download <url-or-id> [--out DIR]  ->  <url-or-id> --base-folder DIR
+    serve <id-or-alias> [--out DIR] [--host H] [--port P] -> <id> H P --base-folder DIR
+    --out DIR anywhere is an alias for --base-folder DIR.
+    """
+    argv = sys.argv[1:]
+    out = []
+    i = 0
+    host, port = "127.0.0.1", "8080"
+    serve = bool(argv and argv[0] == "serve")
+    if argv and argv[0] in ("archive", "download", "serve"):
+        argv = argv[1:]
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--out" and i + 1 < len(argv):
+            out += ["--base-folder", argv[i + 1]]; i += 2
+        elif arg.startswith("--out="):
+            out += ["--base-folder", arg.split("=", 1)[1]]; i += 1
+        elif serve and arg == "--host" and i + 1 < len(argv):
+            host = argv[i + 1]; i += 2
+        elif serve and arg == "--port" and i + 1 < len(argv):
+            port = argv[i + 1]; i += 2
+        else:
+            out.append(arg); i += 1
+    if serve and out:
+        out = [out[0], host, port, *out[1:]]
+    sys.argv = [sys.argv[0], *out]
+
+
 def main():
+    _normalize_argv()
     CLA.addCommandLineArg(CommandLineArg.BASE_FOLDER, "folder to store downloaded models in (or serve from)", "./downloads", itemValueHelpDisplay="dir", allow_saved=False, applies_to=ArgAppliesTo.BOTH)
     CLA.addCommandLineArg(CommandLineArg.PROXY, "using web proxy specified for all requests, use --no-verify-ssl to disable ssl verification", "", "127.0.0.1:8866", allow_saved=False)
     CLA.addCommandLineArg(CommandLineArg.TILDE, "allowing tildes on file paths, likely must be disabled for Apple/Linux, you must use the same option during the capture and serving", sys.platform == "win32")

@@ -1,3 +1,9 @@
+# Unreleased
+- Clean CLI: `matterport-dl <url-or-id> [--out DIR]`, plus `archive` / `serve` / `manifest` / `info` subcommands (also via `python3 -m matterport_dl` and `matterport-dl.py archive|serve ... --out DIR`). Any Matterport URL variant or bare id is accepted.
+- New `matterport_dl` package (URL parsing, archive manifest, CLI); legacy download/serve engine and archive layout unchanged.
+- Archives now include `archive-manifest.json` (scan locations, coordinates/poses, tile inventory) and a dependency-free `archive-viewer.html`, plus a copy of the `matterport_dl` package.
+- Removed dead JSON-post download helpers; clearer error when Matterport/Cloudflare blocks the network.
+
 # 2025-03-25
 - Added `run.py` and recommend as the default entrypoint.  It should do better to make sure everyone has the proper requirements and python version installed.
 

@@ -1,6 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "matterport-dl"
+version = "1.0.0"
+description = "Archive Matterport tours for offline local viewing forever"
+requires-python = ">=3.12"
+dependencies = ["requests", "tqdm", "curl-cffi==0.7.1", "aiofiles", "Pillow"]
+
+[project.scripts]
+matterport-dl = "matterport_dl.cli:main"
+
+[tool.setuptools]
+packages = ["matterport_dl"]
+
 [tool.ruff]
 line-length = 9999
 
 [tool.ruff.lint.per-file-ignores]
-"*.py" = ["D101","D102", "D107"]
-
+"*.py" = ["D101", "D102", "D107"]
